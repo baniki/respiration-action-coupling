@@ -1,0 +1,165 @@
+---
+title: "03_respiratory_interval_depth"
+author: "Hiroshi Shibata"
+output:
+  html_document: default
+---
+
+Respiratory interval and depth mixed-effects models (Results 3.3, Figure 4).
+
+```{r setup, include=FALSE}
+knitr::opts_knit$set(root.dir = here::here())
+```
+
+```{r packages, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(lme4)
+library(lmerTest)
+library(emmeans)
+library(tidyplots)
+```
+
+# Respiratory interval (Figure 4a)
+
+Respiratory interval = cycle duration (inhalation + exhalation) for the cycle before
+(`pre`), during (`act`), and after (`post`) each key press.
+
+```{r interval-data, message=FALSE}
+interval_dat <- read_csv(
+  "data/results/delay_BR/BR_around_key_trough.csv",
+  show_col_types = FALSE) |>
+  rename(ParticipantID = subj_id) |>
+  mutate(
+    pre  = Ti_m1 + Te_m1,
+    act  = Ti_0  + Te_0,
+    post = Ti_p1 + Te_p1
+  ) |>
+  select(ParticipantID, cnd, phase_at_key, pre, act, post) |>
+  pivot_longer(c(pre, act, post), names_to = "timing", values_to = "BR") |>
+  mutate(
+    phase_at_key = recode(phase_at_key, "exhale" = "Exhalation", "inhale" = "Inhalation"),
+    timing = factor(timing, levels = c("pre", "act", "post"))
+  ) |>
+  filter(!is.na(phase_at_key))
+```
+
+## Plot
+
+```{r interval-plot}
+interval_dat |>
+  rename(Timing = timing) |>
+  mutate(cnd = factor(cnd, levels = c("trigger", "delay", "will"),
+                      labels = c("Immediate", "Delayed", "Self-initiated"))) |>
+  tidyplot(x = Timing, y = BR, color = cnd, dodge_width = 0) |>
+  add_mean_line() |>
+  add_mean_dot() |>
+  add_sem_ribbon() |>
+  adjust_y_axis(limits = c(3.2, 4.2)) |>
+  adjust_y_axis_title("Respiratory interval (s)") |>
+  adjust_font(fontsize = 12) |>
+  adjust_size(width = 50, height = 50) |>
+  remove_legend_title() |>
+  remove_x_axis_title() |>
+  split_plot(by = phase_at_key)
+```
+
+## Linear mixed-effects model
+
+```{r interval-lmm}
+dat <- interval_dat |>
+  mutate(across(c(ParticipantID, cnd, phase_at_key), factor))
+
+m_interval <- lmer(BR ~ cnd * phase_at_key * timing + (1 | ParticipantID),
+                   data = dat, REML = FALSE)
+anova(m_interval, type = 3)
+
+# Difference-in-differences: pre/act/post changes, Inhalation vs Exhalation, per condition
+emm <- emmeans(m_interval, ~ timing | cnd * phase_at_key)
+timing_contr <- contrast(emm, method = list(
+  pre_minus_act  = c( 1, -1,  0),
+  post_minus_act = c( 0, -1,  1),
+  post_minus_pre = c(-1,  0,  1)), by = c("cnd", "phase_at_key"))
+did <- contrast(timing_contr, method = "pairwise",
+                by = c("cnd", "contrast"), adjust = "holm")
+summary(did, infer = TRUE)
+```
+
+# Respiratory depth (Figure 4b)
+
+Respiratory depth = peak-to-trough amplitude of each half-cycle, z-scored within each
+participant (Methods 2.6.2).
+
+> **Note.** The manuscript normalizes over *all* valid half-cycle amplitudes from the whole
+> Libet-clock task. The columns here (`Prev`/`Current`/`Next_Depth`) are the event-window
+> half-cycles. If a full per-half-cycle amplitude table is available (from the MATLAB
+> preprocessing), compute `Block_Mean`/`Block_SD` from it per `ParticipantID` and join it in
+> the chunk below to match the manuscript exactly.
+
+```{r depth-data, message=FALSE}
+depth_data <- read_csv("data/results/stats/breath_depth_halfcycle_trough.csv",
+                       show_col_types = FALSE) |>
+  select(-c(Prev3_Depth, Prev2_Depth, Next2_Depth))
+
+# Per-participant z-score
+baseline_stats <- depth_data |>
+  select(ParticipantID, ends_with("Depth")) |>
+  pivot_longer(ends_with("Depth"), values_to = "Value") |>
+  filter(!is.nan(Value) & !is.na(Value)) |>
+  group_by(ParticipantID) |>
+  summarise(Block_Mean = mean(Value, na.rm = TRUE),
+            Block_SD   = sd(Value, na.rm = TRUE), .groups = "drop")
+
+depth_dat <- depth_data |>
+  left_join(baseline_stats, by = "ParticipantID") |>
+  mutate(across(ends_with("Depth"), ~ (. - Block_Mean) / Block_SD, .names = "{.col}_Z")) |>
+  select(ParticipantID, Condition, EventPhase, ends_with("_Z")) |>
+  filter(EventPhase != "unknown") |>
+  pivot_longer(ends_with("_Z"), names_to = "timing", values_to = "Depth_Z") |>
+  mutate(
+    timing = recode(timing, "Prev_Depth_Z" = "pre", "Current_Depth_Z" = "act",
+                    "Next_Depth_Z" = "post"),
+    EventPhase = recode(EventPhase, "exhalation" = "Exhalation", "inhalation" = "Inhalation"),
+    timing = factor(timing, levels = c("pre", "act", "post"))
+  )
+```
+
+## Plot
+
+```{r depth-plot}
+depth_dat |>
+  rename(Timing = timing) |>
+  mutate(Condition = factor(Condition, levels = c("trigger", "delay", "will"),
+                            labels = c("Immediate", "Delayed", "Self-initiated"))) |>
+  tidyplot(x = Timing, y = Depth_Z, color = Condition, dodge_width = 0) |>
+  add_mean_line() |>
+  add_mean_dot() |>
+  add_sem_ribbon() |>
+  adjust_y_axis(limits = c(-0.2, 0.35)) |>
+  adjust_y_axis_title("Respiratory depth (z-score)") |>
+  adjust_font(fontsize = 12) |>
+  adjust_size(width = 50, height = 50) |>
+  remove_legend_title() |>
+  remove_x_axis_title() |>
+  split_plot(by = EventPhase)
+```
+
+## Linear mixed-effects model
+
+```{r depth-lmm}
+dat <- depth_dat |>
+  rename(cnd = Condition, phase_at_key = EventPhase) |>
+  mutate(across(c(ParticipantID, cnd, phase_at_key), factor))
+
+m_depth <- lmer(Depth_Z ~ cnd * phase_at_key * timing + (1 | ParticipantID),
+                data = dat, REML = FALSE)
+anova(m_depth, type = 3)
+
+emm <- emmeans(m_depth, ~ timing | cnd * phase_at_key)
+timing_contr <- contrast(emm, method = list(
+  pre_minus_act  = c( 1, -1,  0),
+  post_minus_act = c( 0, -1,  1),
+  post_minus_pre = c(-1,  0,  1)), by = c("cnd", "phase_at_key"))
+did <- contrast(timing_contr, method = "pairwise",
+                by = c("cnd", "contrast"), adjust = "holm")
+summary(did, infer = TRUE)
+```

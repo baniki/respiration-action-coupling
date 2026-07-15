@@ -1,0 +1,22 @@
+# ---- Data (NOT shared publicly; available on request) ----
+data/
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.sav
+
+# ---- Figures / rendered output ----
+figures/
+*.html
+*.pdf
+*.png
+*.tiff
+
+# ---- R / RStudio ----
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+*_cache/
+*_files/

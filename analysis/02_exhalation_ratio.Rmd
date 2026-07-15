@@ -1,0 +1,113 @@
+---
+title: "02_exhalation_ratio"
+author: "Hiroshi Shibata"
+output:
+  html_document: default
+---
+
+Chance-corrected exhalation-ratio analysis (Results 3.2, Figure 3).
+
+```{r setup, include=FALSE}
+knitr::opts_knit$set(root.dir = here::here())
+```
+
+```{r packages, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(rstatix)
+library(tidyplots)
+```
+
+# Prepare data
+
+Respiratory phase at each event is binned into two inhalation (`in1`, `in2`) and two
+exhalation (`ex1`, `ex2`) bins. Chance-corrected ratios subtract the baseline bins, and the
+two exhalation bins are summed to give the exhalation ratio per event and condition.
+
+```{r data, message=FALSE}
+phases_data <- read_csv("data/results/stats/respiration_phases_results_libet.csv",
+                        show_col_types = FALSE)
+
+# Exclude participants with any missing (zero) phase bin (e.g. No. 5)
+zero_participants <- phases_data %>%
+  filter(if_any(everything(), ~ .x == 0)) %>%
+  distinct(ParticipantID)
+
+tidy_data <- phases_data %>%
+  filter(!ParticipantID %in% zero_participants$ParticipantID) %>%
+  mutate(
+    Keypress_Diff_Bin1 = KeyPress_Bin1 - Keypress_Baseline_Bin1,
+    Keypress_Diff_Bin2 = KeyPress_Bin2 - Keypress_Baseline_Bin2,
+    Keypress_Diff_Bin3 = KeyPress_Bin3 - Keypress_Baseline_Bin3,
+    Keypress_Diff_Bin4 = KeyPress_Bin4 - Keypress_Baseline_Bin4,
+    Clockdisplay_Diff_Bin1 = ClockDisp_Bin1 - Clockdisplay_Baseline_Bin1,
+    Clockdisplay_Diff_Bin2 = ClockDisp_Bin2 - Clockdisplay_Baseline_Bin2,
+    Clockdisplay_Diff_Bin3 = ClockDisp_Bin3 - Clockdisplay_Baseline_Bin3,
+    Clockdisplay_Diff_Bin4 = ClockDisp_Bin4 - Clockdisplay_Baseline_Bin4
+  ) %>%
+  select(ParticipantID, cnd, starts_with("Keypress_Diff"), starts_with("Clockdisplay_Diff")) %>%
+  pivot_longer(-c(ParticipantID, cnd), names_to = c("Timing", "Phases"),
+               names_sep = "_Bin", values_to = "Ratio") %>%
+  mutate(
+    Timing = recode(Timing, Clockdisplay_Diff = "Dot", Keypress_Diff = "Keypress"),
+    Phases = recode(as.character(Phases), "1" = "in1", "2" = "in2", "3" = "ex1", "4" = "ex2")
+  )
+
+# Chance-corrected exhalation ratio per event and condition
+state_data <- tidy_data %>%
+  mutate(State = if_else(Phases %in% c("in1", "in2"), "Inhalation", "Exhalation")) %>%
+  group_by(ParticipantID, cnd, Timing, State) %>%
+  summarise(Ratio = sum(Ratio), .groups = "drop") %>%
+  filter(State == "Exhalation")
+```
+
+# Figure 3
+
+```{r figure3}
+state_data |>
+  filter(Timing == "Keypress") |>
+  mutate(cnd = factor(cnd, levels = c("trigger", "delay", "will"),
+                      labels = c("Immediate", "Delayed", "Self-initiated"))) |>
+  tidyplot(x = cnd, y = Ratio, color = cnd) |>
+  add_boxplot() |>
+  add_data_points() |>
+  add_reference_lines(y = 0) |>
+  adjust_font(fontsize = 11) |>
+  adjust_size(width = 60, height = 60) |>
+  remove_legend() |>
+  remove_x_axis_title() |>
+  adjust_y_axis_title("Chance-corrected exhalation ratio")
+```
+
+# 2 (Event) x 3 (Condition) ANOVA
+
+```{r anova}
+state_data |> group_by(Timing, cnd) |> get_summary_stats(Ratio)
+state_data |> group_by(Timing, cnd) |> shapiro_test(Ratio)
+
+state_data |> anova_test(dv = Ratio, wid = ParticipantID, within = c(cnd, Timing))
+```
+
+## Post-hoc: between conditions (averaged across events)
+
+```{r posthoc-conditions}
+state_data_avg <- state_data |>
+  group_by(ParticipantID, cnd) |>
+  summarise(Ratio = mean(Ratio), .groups = "drop")
+
+state_data_avg |> pairwise_t_test(Ratio ~ cnd, paired = TRUE, p.adjust.method = "holm")
+state_data_avg |> cohens_d(Ratio ~ cnd, paired = TRUE)
+```
+
+## Post-hoc: each condition vs baseline (key press)
+
+```{r posthoc-baseline}
+key_data <- state_data |> filter(Timing == "Keypress")
+
+key_data |>
+  group_by(cnd) |>
+  t_test(Ratio ~ 1, mu = 0) |>
+  ungroup() |>
+  mutate(p.adj = p.adjust(p, method = "holm"))
+
+key_data |> group_by(cnd) |> cohens_d(Ratio ~ 1, mu = 0)
+```

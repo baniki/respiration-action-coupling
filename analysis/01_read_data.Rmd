@@ -1,0 +1,78 @@
+---
+title: "01_read_data"
+author: "Hiroshi Shibata"
+output:
+  html_document: default
+---
+
+Data import, behavioural exclusions, and basic measurements (Results 3.1).
+
+```{r setup, include=FALSE}
+knitr::opts_knit$set(root.dir = here::here())
+dir.create(here::here("data", "csv_files"), recursive = TRUE, showWarnings = FALSE)
+```
+
+```{r packages, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(rstatix)
+```
+
+# Read data
+
+```{r read, message=FALSE}
+breathing_data <- list.files("data/results/delay_pause", full.names = TRUE) %>%
+  map_df(~ read_csv(.x, show_col_types = FALSE))
+
+# Participant-level breath/heart summary (for basic measurements)
+descriptive_data <- read_csv("data/results/summary/breath_heart_summary.csv",
+                             show_col_types = FALSE) |>
+  rename(ParticipantID = subj_id)
+```
+
+# Basic measurements
+
+```{r descriptives}
+descriptive_data %>% get_summary_stats(type = "common")
+```
+
+# Behavioural exclusions
+
+```{r exclusions}
+dat <- breathing_data |>
+  mutate(key_press_dur = Time_key_press - Time_clock_display)
+
+# Condition-specific behavioural exclusions (Methods 2.5.1)
+filtered_combined_data <- dat |>
+  filter((cnd == "will"    & key_press_dur >= 2.56) |
+         (cnd == "delay"   & key_press_dur >= 4.12 & key_press_dur <= 6.12) |
+         (cnd == "trigger" & key_press_dur <= 1))
+
+# Overall exclusion rate
+1 - nrow(filtered_combined_data) / nrow(dat)
+
+# Exclude participant x condition cells with < 20 valid trials (main-analysis criterion)
+filtered_combined_data <- filtered_combined_data |>
+  group_by(cnd, subj_id) |>
+  filter(n() >= 20) |>
+  ungroup()
+
+# Per-condition timing (reaction time; dot-onset-to-key-press interval)
+filtered_combined_data |>
+  group_by(cnd) |>
+  summarise(mean_dur = mean(key_press_dur), sd_dur = sd(key_press_dur), n = n(),
+            .groups = "drop")
+```
+
+# Save the analysis dataset
+
+```{r save}
+filtered_combined_data <- filtered_combined_data |>
+  rename(ParticipantID = subj_id) |>
+  mutate(
+    ParticipantID = str_pad(as.character(ParticipantID), width = 2, pad = "0"),
+    order   = case_when(trial <= 50 ~ 0, trial <= 100 ~ 1, TRUE ~ 2),
+    trial_2 = case_when(trial <= 50 ~ trial, trial <= 100 ~ trial - 50, TRUE ~ trial - 100)
+  )
+
+write_csv(filtered_combined_data, "data/csv_files/delay_filtered.csv")
+```
