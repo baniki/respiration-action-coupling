@@ -68,6 +68,7 @@ state_data |>
   mutate(cnd = factor(cnd, levels = c("trigger", "delay", "will"),
                       labels = c("Immediate", "Delayed", "Self-initiated"))) |>
   tidyplot(x = cnd, y = Ratio, color = cnd) |>
+  adjust_colors(c("#0072B2", "#009E73", "#D55E00")) |> 
   add_boxplot() |>
   add_data_points() |>
   add_reference_lines(y = 0) |>

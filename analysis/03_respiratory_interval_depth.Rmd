@@ -26,7 +26,7 @@ Respiratory interval = cycle duration (inhalation + exhalation) for the cycle be
 
 ```{r interval-data, message=FALSE}
 interval_dat <- read_csv(
-  "data/results/delay_BR/BR_around_key_trough.csv",
+  "data/results/delay_BR/BR_around_key.csv",
   show_col_types = FALSE) |>
   rename(ParticipantID = subj_id) |>
   mutate(
@@ -51,6 +51,7 @@ interval_dat |>
   mutate(cnd = factor(cnd, levels = c("trigger", "delay", "will"),
                       labels = c("Immediate", "Delayed", "Self-initiated"))) |>
   tidyplot(x = Timing, y = BR, color = cnd, dodge_width = 0) |>
+  adjust_colors(c("#0072B2", "#009E73", "#D55E00")) |>
   add_mean_line() |>
   add_mean_dot() |>
   add_sem_ribbon() |>
@@ -89,28 +90,22 @@ summary(did, infer = TRUE)
 Respiratory depth = peak-to-trough amplitude of each half-cycle, z-scored within each
 participant (Methods 2.6.2).
 
-> **Note.** The manuscript normalizes over *all* valid half-cycle amplitudes from the whole
-> Libet-clock task. The columns here (`Prev`/`Current`/`Next_Depth`) are the event-window
-> half-cycles. If a full per-half-cycle amplitude table is available (from the MATLAB
-> preprocessing), compute `Block_Mean`/`Block_SD` from it per `ParticipantID` and join it in
-> the chunk below to match the manuscript exactly.
-
 ```{r depth-data, message=FALSE}
-depth_data <- read_csv("data/results/stats/breath_depth_halfcycle_trough.csv",
+depth_data <- read_csv("data/results/stats/breath_depth_halfcycle.csv",
                        show_col_types = FALSE) |>
   select(-c(Prev3_Depth, Prev2_Depth, Next2_Depth))
 
-# Per-participant z-score
+# z-score within participant x condition
 baseline_stats <- depth_data |>
-  select(ParticipantID, ends_with("Depth")) |>
+  select(ParticipantID, Condition, ends_with("Depth")) |>
   pivot_longer(ends_with("Depth"), values_to = "Value") |>
   filter(!is.nan(Value) & !is.na(Value)) |>
-  group_by(ParticipantID) |>
+  group_by(ParticipantID, Condition) |>
   summarise(Block_Mean = mean(Value, na.rm = TRUE),
             Block_SD   = sd(Value, na.rm = TRUE), .groups = "drop")
 
 depth_dat <- depth_data |>
-  left_join(baseline_stats, by = "ParticipantID") |>
+  left_join(baseline_stats, by = c("ParticipantID", "Condition")) |>
   mutate(across(ends_with("Depth"), ~ (. - Block_Mean) / Block_SD, .names = "{.col}_Z")) |>
   select(ParticipantID, Condition, EventPhase, ends_with("_Z")) |>
   filter(EventPhase != "unknown") |>
@@ -131,6 +126,7 @@ depth_dat |>
   mutate(Condition = factor(Condition, levels = c("trigger", "delay", "will"),
                             labels = c("Immediate", "Delayed", "Self-initiated"))) |>
   tidyplot(x = Timing, y = Depth_Z, color = Condition, dodge_width = 0) |>
+  adjust_colors(c("#0072B2", "#009E73", "#D55E00")) |>
   add_mean_line() |>
   add_mean_dot() |>
   add_sem_ribbon() |>

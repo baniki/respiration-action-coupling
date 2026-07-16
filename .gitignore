@@ -20,3 +20,7 @@ figures/
 .Ruserdata
 *_cache/
 *_files/
+
+# ---- macOS ----
+.DS_Store
+._*
